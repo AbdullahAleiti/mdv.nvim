@@ -25,8 +25,20 @@ fn address(port: u16) -> PathBuf {
 async fn connect(port: u16) -> std::io::Result<Conn> {
     #[cfg(unix)]
     return Conn::connect(address(port)).await;
+    // Between two clients the pipe is busy for a moment. Clients are meant to try again then,
+    // as Neovim does.
     #[cfg(windows)]
-    return tokio::net::windows::named_pipe::ClientOptions::new().open(address(port));
+    for attempt in 0.. {
+        const ERROR_PIPE_BUSY: i32 = 231;
+        match tokio::net::windows::named_pipe::ClientOptions::new().open(address(port)) {
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && attempt < 200 => {
+                tokio::time::sleep(Duration::from_millis(10)).await
+            }
+            result => return result,
+        }
+    }
+    #[cfg(windows)]
+    unreachable!()
 }
 
 /// A path the way it looks in URLs.
