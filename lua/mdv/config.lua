@@ -1,9 +1,11 @@
 local M = {}
 
+local windows = vim.fn.has('win32') == 1
+
 M.defaults = {
   port = 8799,           -- keep it fixed: bookmarks and theme belong to the address
   open = 'reuse',        -- 'reuse' the preview tab, or 'new' tab every time
-  browser = nil,         -- application name, e.g. 'Safari'; nil = system default
+  browser = nil,         -- e.g. 'Safari', or 'chrome' on Windows; nil = system default
   theme = 'auto',        -- 'auto' (system), 'light' or 'dark', until toggled in the page
   katex_macros = {},     -- e.g. { ['\\R'] = '\\mathbb{R}' }
   debounce_ms = 30,      -- delay before edits are sent
@@ -31,12 +33,13 @@ end
 
 function M.binary()
   if M.options.binary then return vim.fs.normalize(M.options.binary) end
-  local here = debug.getinfo(1, 'S').source:sub(2)
+  local here = vim.fs.normalize(debug.getinfo(1, 'S').source:sub(2))
   local root = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(here)))
-  return vim.fs.joinpath(root, 'target', 'release', 'mdv')
+  return vim.fs.joinpath(root, 'target', 'release', windows and 'mdv.exe' or 'mdv')
 end
 
 function M.socket()
+  if windows then return [[\\.\pipe\mdv-]] .. M.options.port end
   local cache = vim.env.XDG_CACHE_HOME
   if not cache or cache == '' then cache = vim.fs.joinpath(vim.uv.os_homedir(), '.cache') end
   return vim.fs.joinpath(cache, 'mdv', 'mdv-' .. M.options.port .. '.sock')

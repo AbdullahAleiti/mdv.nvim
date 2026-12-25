@@ -1,14 +1,15 @@
-//! The Neovim side: newline-delimited JSON over a unix socket.
+//! The Neovim side: newline-delimited JSON over a unix socket or named pipe.
 
+use crate::ipc::Listener;
 use crate::open;
-use crate::state::{State, canonical};
+use crate::paths::{canonical, is_network};
+use crate::state::State;
 use serde::Deserialize;
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::Notify;
 
 #[derive(Deserialize)]
@@ -26,9 +27,9 @@ fn exe_mtime() -> Option<SystemTime> {
     std::env::current_exe().ok()?.metadata().ok()?.modified().ok()
 }
 
-pub async fn run(state: Arc<State>, listener: UnixListener, quit: Arc<Notify>) {
+pub async fn run(state: Arc<State>, mut listener: Listener, quit: Arc<Notify>) {
     let started_as = exe_mtime();
-    while let Ok((stream, _)) = listener.accept().await {
+    while let Ok(stream) = listener.accept().await {
         let (state, quit) = (state.clone(), quit.clone());
         tokio::spawn(async move {
             let conn = state.next_id();
@@ -43,12 +44,12 @@ pub async fn run(state: Arc<State>, listener: UnixListener, quit: Arc<Notify>) {
 
 async fn serve(
     state: &Arc<State>,
-    stream: UnixStream,
+    stream: impl AsyncRead + AsyncWrite,
     conn: u64,
     started_as: Option<SystemTime>,
     quit: &Notify,
 ) -> std::io::Result<()> {
-    let (read, mut write) = stream.into_split();
+    let (read, mut write) = tokio::io::split(stream);
     let mut lines = BufReader::new(read).lines();
     while let Some(line) = lines.next_line().await? {
         let reply = match serde_json::from_str::<Msg>(&line) {
@@ -67,6 +68,10 @@ async fn serve(
                 }
                 None
             }
+            Ok(Msg::Open { path, .. }) if is_network(&path) => Some(json!({
+                "t": "error",
+                "message": "network paths are not supported; map the folder to a drive letter",
+            })),
             Ok(Msg::Open { path, text, cwd, reuse, browser }) => {
                 let path = canonical(&path);
                 state.set_buffer(conn, &path, text, cwd);
@@ -97,17 +102,4 @@ async fn serve(
         }
     }
     Ok(())
-}
-
-/// Binds the socket, replacing a leftover file. Only called while holding the TCP port,
-/// so no other daemon can be using it.
-pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    if let Some(dir) = path.parent() {
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    }
-    let _ = std::fs::remove_file(path);
-    let listener = UnixListener::bind(path)?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    Ok(listener)
 }

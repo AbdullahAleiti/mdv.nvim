@@ -1,5 +1,6 @@
 //! Decides where a link or image in a document points.
 
+use crate::paths::{from_web, is_network, to_web};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use std::path::{Path, PathBuf};
 
@@ -9,12 +10,12 @@ const PATH_SET: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'_')
     .remove(b'.')
-    .remove(b'~');
+    .remove(b'~')
+    .remove(b':');
 
 /// URL path under which the daemon serves `path`.
 pub fn view_url(path: &Path) -> String {
-    let p = path.to_string_lossy();
-    format!("/view{}", utf8_percent_encode(&p, PATH_SET))
+    format!("/view{}", utf8_percent_encode(&to_web(path), PATH_SET))
 }
 
 pub fn decode(s: &str) -> String {
@@ -44,15 +45,19 @@ fn has_scheme(url: &str) -> bool {
     }
 }
 
+fn exists(p: &Path) -> bool {
+    !is_network(p) && p.exists()
+}
+
 /// The existing file `p`, or `p.md` when the link leaves the extension out.
 fn existing(p: PathBuf) -> Option<PathBuf> {
-    if p.exists() {
+    if exists(&p) {
         return Some(p);
     }
     let mut with_ext = p.into_os_string();
     with_ext.push(".md");
     let with_ext = PathBuf::from(with_ext);
-    with_ext.exists().then_some(with_ext)
+    exists(&with_ext).then_some(with_ext)
 }
 
 /// Rewrites a link target, or returns `None` when the browser already resolves it
@@ -64,11 +69,13 @@ pub fn rewrite(url: &str, file_dir: &Path, cwd: Option<&Path>) -> Option<String>
         Some(rest) => (rest, true),
         None => (url, false),
     };
+    // C:\x.md or C:/x.md; a scheme has more than one letter.
+    let has_drive = cfg!(windows) && url.as_bytes().get(1) == Some(&b':');
     if url.is_empty()
         || url.starts_with('#')
         || url.starts_with('?')
         || url.starts_with("//")
-        || (!from_file_scheme && has_scheme(url))
+        || (!from_file_scheme && has_scheme(url) && !has_drive)
     {
         return None;
     }
@@ -76,22 +83,26 @@ pub fn rewrite(url: &str, file_dir: &Path, cwd: Option<&Path>) -> Option<String>
         Some(i) => url.split_at(i),
         None => (url, ""),
     };
-    let path = decode(raw_path);
+    let mut path = decode(raw_path);
+    if has_drive {
+        path = format!("/{}", path.replace('\\', "/"));
+    }
     let to_url = |p: PathBuf| Some(format!("{}{}", view_url(&p), frag));
 
     if let Some(rest) = path.strip_prefix("~/") {
-        let p = PathBuf::from(std::env::var_os("HOME")?).join(rest);
+        let p = std::env::home_dir()?.join(rest);
         return to_url(existing(p.clone()).unwrap_or(p));
     }
     if let Some(root_relative) = path.strip_prefix('/') {
-        let abs = PathBuf::from(&path);
-        let found = existing(abs.clone())
+        let abs = from_web(&path);
+        let found = abs.clone().and_then(existing)
             .or_else(|| cwd.and_then(|c| existing(c.join(root_relative))));
-        return to_url(found.unwrap_or(abs));
+        return found.or(abs).and_then(to_url);
     }
     let local = file_dir.join(&path);
-    if local.exists() {
-        return None;
+    if exists(&local) {
+        // The browser takes a backslash for part of a name.
+        return if cfg!(windows) && path.contains('\\') { to_url(local) } else { None };
     }
     existing(local)
         .or_else(|| cwd.and_then(|c| existing(c.join(&path))))
@@ -122,6 +133,26 @@ mod tests {
         assert_eq!(rewrite("ü x#h", &sub, Some(&t)), Some(want));
         assert_eq!(rewrite("near.md", &sub, Some(&t)), None);
         assert_eq!(rewrite("near", &sub, None), Some(view_url(&sub.join("near.md"))));
+        std::fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_links() {
+        let t = std::env::temp_dir().join(format!("mdv-winlinks-{}", std::process::id()));
+        std::fs::create_dir_all(t.join("sub")).unwrap();
+        std::fs::write(t.join("sub").join("a.md"), "").unwrap();
+        let want = Some(view_url(&t.join("sub").join("a.md")));
+        let native = t.join("sub").join("a.md").to_string_lossy().into_owned();
+        assert_eq!(rewrite(r"sub\a.md", &t, None), want);
+        assert_eq!(rewrite(&native, &t, None), want);
+        assert_eq!(rewrite(&native.replace('\\', "/"), &t, None), want);
+        assert_eq!(rewrite(&format!("file:///{}", native.replace('\\', "/")), &t, None), want);
+        // Never looked up, as that would log in to the host.
+        for u in [r"\\host.invalid\s\x.md", "%5C%5Chost.invalid%5Cs", "~///host.invalid/s", "/%2Fhost.invalid/s"] {
+            let out = rewrite(u, &t, Some(&t)).unwrap_or_default();
+            assert!(!out.starts_with("/view/C:"), "{u} -> {out}");
+        }
         std::fs::remove_dir_all(&t).unwrap();
     }
 }

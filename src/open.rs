@@ -26,7 +26,15 @@ pub async fn show(
 
 async fn open(url: &str, browser: Option<&str>) -> Result<(), String> {
     // Test hook: a command that receives the URL instead of a browser.
-    let mut cmd = if let Some(c) = std::env::var_os("MDV_OPEN_CMD") {
+    let hook = std::env::var_os("MDV_OPEN_CMD");
+    #[cfg(windows)]
+    if hook.is_none() {
+        let (url, browser) = (url.to_string(), browser.map(str::to_string));
+        return tokio::task::spawn_blocking(move || shell_open(&url, browser.as_deref()))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    let mut cmd = if let Some(c) = hook {
         Command::new(c)
     } else if cfg!(target_os = "macos") {
         let mut c = Command::new("open");
@@ -45,13 +53,42 @@ async fn open(url: &str, browser: Option<&str>) -> Result<(), String> {
     }
 }
 
+/// Opens `url` the way the Start menu's Run box does: with the default browser, or with one
+/// named like `chrome`, `msedge` or `firefox`, or by its full path.
+#[cfg(windows)]
+fn shell_open(url: &str, browser: Option<&str>) -> Result<(), String> {
+    use std::ptr::{null, null_mut};
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(
+            window: *mut std::ffi::c_void,
+            verb: *const u16,
+            file: *const u16,
+            parameters: *const u16,
+            directory: *const u16,
+            show: i32,
+        ) -> isize;
+    }
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    const SHOW_NORMAL: i32 = 1;
+    let (file, args) = (wide(browser.unwrap_or(url)), wide(url));
+    let args = if browser.is_some() { args.as_ptr() } else { null() };
+    // SAFETY: all strings end in 0 and outlive the call; the null arguments are optional.
+    let code = unsafe { ShellExecuteW(null_mut(), null(), file.as_ptr(), args, null(), SHOW_NORMAL) };
+    match code {
+        33.. => Ok(()),
+        2 | 3 => Err(format!("browser not found: {}", browser.unwrap_or("no default browser"))),
+        _ => Err(format!("cannot open browser (Windows error {code})")),
+    }
+}
+
 /// Browsers that understand Chrome's AppleScript dictionary.
 const CHROMIUM: &[&str] =
     &["Google Chrome", "Brave Browser", "Microsoft Edge", "Vivaldi", "Arc", "Chromium"];
 
 fn installed(app: &str) -> bool {
-    let home = std::env::var("HOME").unwrap_or_default();
-    ["/Applications".to_string(), format!("{home}/Applications")]
+    let home = std::env::home_dir().unwrap_or_default();
+    ["/Applications".to_string(), format!("{}/Applications", home.display())]
         .iter()
         .any(|d| Path::new(&format!("{d}/{app}.app")).exists())
 }

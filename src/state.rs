@@ -52,18 +52,6 @@ pub struct State {
     pub shown_changed: Notify,
 }
 
-/// One spelling per file, so symlinks and Unicode forms map to the same document.
-pub fn canonical(p: &Path) -> PathBuf {
-    if let Ok(c) = p.canonicalize() {
-        return c;
-    }
-    // Not on disk yet (a new buffer): resolve its folder at least.
-    match (p.parent().and_then(|d| d.canonicalize().ok()), p.file_name()) {
-        (Some(dir), Some(name)) => dir.join(name),
-        _ => p.to_path_buf(),
-    }
-}
-
 impl State {
     pub fn new(port: u16, asset_version: String) -> Arc<Self> {
         Arc::new(State {

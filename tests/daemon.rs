@@ -5,8 +5,35 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{TcpStream, UnixStream};
+use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+
+#[cfg(unix)]
+use tokio::net::UnixStream as Conn;
+#[cfg(windows)]
+use tokio::net::windows::named_pipe::NamedPipeClient as Conn;
+
+/// Address of the editor side. Short, as unix socket names are limited to about 100 bytes.
+fn address(port: u16) -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from(format!(r"\\.\pipe\mdv-test-{port}"))
+    } else {
+        std::env::temp_dir().join(format!("mdv-test-{port}.sock"))
+    }
+}
+
+async fn connect(port: u16) -> std::io::Result<Conn> {
+    #[cfg(unix)]
+    return Conn::connect(address(port)).await;
+    #[cfg(windows)]
+    return tokio::net::windows::named_pipe::ClientOptions::new().open(address(port));
+}
+
+/// A path the way it looks in URLs.
+fn web(p: &Path) -> String {
+    let p = p.to_str().unwrap();
+    if cfg!(windows) { format!("/{}", p.replace('\\', "/")) } else { p.to_string() }
+}
 
 struct Daemon {
     child: std::process::Child,
@@ -27,16 +54,20 @@ impl Daemon {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
-        // Short path: unix socket names are limited to about 100 bytes.
-        let socket = std::env::temp_dir().join(format!("mdv-test-{port}.sock"));
+        let dir = match dir.to_str().unwrap().strip_prefix(r"\\?\") {
+            Some(plain) => PathBuf::from(plain),
+            None => dir,
+        };
         let child = std::process::Command::new(env!("CARGO_BIN_EXE_mdv"))
             .args(["serve", "--port", &port.to_string(), "--socket"])
-            .arg(&socket)
-            .env("MDV_OPEN_CMD", "true")
+            .arg(address(port))
+            // Programs that take the URL and do nothing; cmd ends when it finds no input.
+            .env("MDV_OPEN_CMD", if cfg!(windows) { "cmd" } else { "true" })
+            .stdin(std::process::Stdio::null())
             .spawn()
             .unwrap();
         for _ in 0..500 {
-            if UnixStream::connect(&socket).await.is_ok() {
+            if connect(port).await.is_ok() {
                 return Daemon { child, dir, port };
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -44,9 +75,8 @@ impl Daemon {
         panic!("daemon did not start");
     }
 
-    async fn editor(&self) -> BufReader<UnixStream> {
-        let socket = std::env::temp_dir().join(format!("mdv-test-{}.sock", self.port));
-        BufReader::new(UnixStream::connect(socket).await.unwrap())
+    async fn editor(&self) -> BufReader<Conn> {
+        BufReader::new(connect(self.port).await.unwrap())
     }
 
     async fn get(&self, path: &str, host: Option<&str>) -> String {
@@ -61,11 +91,11 @@ impl Daemon {
     }
 }
 
-async fn send(e: &mut BufReader<UnixStream>, m: Value) {
+async fn send(e: &mut BufReader<Conn>, m: Value) {
     e.get_mut().write_all(format!("{m}\n").as_bytes()).await.unwrap();
 }
 
-async fn reply(e: &mut BufReader<UnixStream>) -> Value {
+async fn reply(e: &mut BufReader<Conn>) -> Value {
     let mut line = String::new();
     tokio::time::timeout(Duration::from_secs(5), e.read_line(&mut line)).await.unwrap().unwrap();
     serde_json::from_str(&line).unwrap()
@@ -78,7 +108,7 @@ async fn edits_reach_the_tab_as_patches() {
     std::fs::write(&file, "# Disk\n\nsame\n").unwrap();
     let other = d.dir.join("b.md");
     std::fs::write(&other, "# Other\n").unwrap();
-    let url = format!("/view{}", file.display());
+    let url = format!("/view{}", web(&file));
 
     let mut nvim = d.editor().await;
     let macros = json!({"\\R": "\\mathbb{R}", "bad": 1});
@@ -91,7 +121,7 @@ async fn edits_reach_the_tab_as_patches() {
     assert!(page.starts_with("HTTP/1.1 200") && page.contains("Buffer") && !page.contains("Disk"));
     assert!(page.contains(r#"data-default-theme="dark" data-macros="{&quot;\\R&quot;:&quot;\\mathbb{R}&quot;}""#), "settings reach the page");
 
-    let mut req = format!("ws://127.0.0.1:{}/_/ws?path={}", d.port, file.display()).into_client_request().unwrap();
+    let mut req = format!("ws://127.0.0.1:{}/_/ws?path={}", d.port, web(&file)).into_client_request().unwrap();
     req.headers_mut().insert("origin", format!("http://127.0.0.1:{}", d.port).parse().unwrap());
     let (mut tab, _) = tokio_tungstenite::connect_async(req).await.unwrap();
     let mut next = async |out: Option<Value>| -> Value {
@@ -113,7 +143,7 @@ async fn edits_reach_the_tab_as_patches() {
     // The connected tab is reused for another file.
     send(&mut nvim, open(&other, "# Other\n")).await;
     assert_eq!(reply(&mut nvim).await["how"], "reused");
-    assert_eq!(next(None).await, json!({"t": "navigate", "url": format!("/view{}", other.display())}));
+    assert_eq!(next(None).await, json!({"t": "navigate", "url": format!("/view{}", web(&other))}));
 
     // Neovim gone: back to what is on disk.
     drop(nvim);
@@ -125,7 +155,7 @@ async fn only_local_pages_may_connect() {
     let d = Daemon::start("guard").await;
     let file = d.dir.join("a.md");
     std::fs::write(&file, "<script>1</script>\n").unwrap();
-    let url = format!("/view{}", file.display());
+    let url = format!("/view{}", web(&file));
     assert!(d.get(&url, Some("evil.example")).await.starts_with("HTTP/1.1 403"));
     let page = d.get(&url, None).await;
     let csp = page.lines().find(|l| l.starts_with("content-security-policy")).unwrap();
@@ -142,11 +172,20 @@ async fn serves_other_files_and_reports_missing_ones() {
     let d = Daemon::start("files").await;
     std::fs::write(d.dir.join("x.lua"), "return 1\n").unwrap();
     std::fs::write(d.dir.join("p.html"), "<p>hi").unwrap();
-    let at = |n: &str| format!("/view{}/{n}", d.dir.display());
+    let at = |n: &str| format!("/view{}/{n}", web(&d.dir));
     assert!(d.get(&at("x.lua"), None).await.contains("text/plain"));
     assert!(d.get(&at("p.html"), None).await.contains("content-security-policy: sandbox"));
     let missing = d.get(&at("no.md"), None).await;
     assert!(missing.starts_with("HTTP/1.1 404") && missing.contains("File not found"));
+
+    let ls = |p: String| format!("/_/ls?path={p}");
+    std::fs::write(d.dir.join("n.md"), "").unwrap();
+    assert!(d.get(&ls(web(&d.dir)), None).await.contains(r#""files":["n.md"]"#));
+    if cfg!(windows) {
+        assert!(d.get(&ls("/".into()), None).await.contains(r#""C:""#), "drives are listed");
+        assert!(d.get(&ls("//host.invalid/s".into()), None).await.starts_with("HTTP/1.1 404"));
+        assert!(d.get("/view//host.invalid/s/x.md", None).await.starts_with("HTTP/1.1 404"));
+    }
 }
 
 #[test]
@@ -155,7 +194,7 @@ fn refuses_a_port_in_use_on_all_addresses() {
     let port = other.local_addr().unwrap().port();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_mdv"))
         .args(["serve", "--port", &port.to_string(), "--socket"])
-        .arg(std::env::temp_dir().join(format!("mdv-test-{port}.sock")))
+        .arg(address(port))
         .output()
         .unwrap();
     assert!(!out.status.success());

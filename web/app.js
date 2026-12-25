@@ -7,6 +7,8 @@ const store = {
   set(k, v) { try { localStorage.setItem("mdv." + k, v); } catch {} },
 };
 
+// Paths here are /C:/a/b.md on Windows; this is how people write them.
+const nativePath = p => /^\/[a-z]:/i.test(p) ? p.slice(1).replaceAll("/", "\\") : p;
 const viewUrl = path => "/view" + path.split("/").map(encodeURIComponent).join("/");
 
 // ---------- Math ----------
@@ -341,7 +343,7 @@ function drawPanel() {
   const order = [...files.keys()].sort((a, b) => (b === PATH) - (a === PATH) || a.localeCompare(b));
   for (const path of order) {
     const h = document.createElement("div");
-    h.className = "file"; h.title = path; h.textContent = path.split("/").pop();
+    h.className = "file"; h.title = nativePath(path); h.textContent = path.split("/").pop();
     list.append(h);
     for (const m of files.get(path).sort((a, b) => a.line - b.line)) list.append(markRow(m));
   }
@@ -451,7 +453,7 @@ async function browse(dir, { focus = false, from = null, keep = false } = {}) {
   filesDir = dir;
   const list = files.querySelector(".list"), join = name => (dir === "/" ? "" : dir) + "/" + name;
   files.querySelector("b").textContent = dir.split("/").pop() || "/";
-  files.querySelector("b").title = dir;
+  files.querySelector("b").title = nativePath(dir);
   const items = [];
   const folder = (icon, name, path, opts) => {
     const b = fileItem("button", icon, name, "folder");
@@ -549,7 +551,7 @@ let copied = 0;
 $("#copy").onclick = async () => {
   const b = $("#copy");
   let ok = true;
-  try { await navigator.clipboard.writeText(PATH); } catch { ok = false; }
+  try { await navigator.clipboard.writeText(nativePath(PATH)); } catch { ok = false; }
   b.classList.toggle("ok", ok);
   b.title = ok ? "Copied" : "The browser did not allow copying";
   clearTimeout(copied);

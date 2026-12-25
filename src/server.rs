@@ -2,7 +2,8 @@
 
 use crate::highlight::escape;
 use crate::links::{decode, is_markdown, view_url};
-use crate::state::{State, canonical};
+use crate::paths::{canonical, from_web, to_web};
+use crate::state::State;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -94,19 +95,16 @@ fn csp(state: &State) -> HeaderValue {
 
 /// The folders of `path` as buttons that open the file browser there.
 fn crumbs(path: &Path) -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = std::env::home_dir();
     let mut parts = Vec::new();
     for dir in path.ancestors().skip(1) {
         let is_home = home.as_deref() == Some(dir);
-        let name = match dir.file_name() {
-            _ if is_home => "~".into(),
-            Some(n) => n.to_string_lossy(),
-            None => "".into(),
-        };
+        let web = to_web(dir);
+        let name = if is_home { "~" } else { web.rsplit('/').next().unwrap_or("") };
         parts.push(format!(
             "<button class=\"crumb\" data-dir=\"{}\">{}/</button>",
-            escape(&dir.to_string_lossy()),
-            escape(&name)
+            escape(&web),
+            escape(name)
         ));
         if is_home {
             break;
@@ -130,7 +128,8 @@ fn page(state: &State, status: StatusCode, path: &Path, title: &str, body: &str)
             "assets" => out.push_str(&format!("/_/assets/{}", state.asset_version)),
             "theme" => out.push_str(state.theme().as_deref().unwrap_or("")),
             "macros" => out.push_str(&escape(&state.macros())),
-            "path" => out.push_str(&escape(&path.to_string_lossy())),
+            "path" => out.push_str(&escape(&to_web(path))),
+            "native" => out.push_str(&escape(&path.to_string_lossy())),
             "title" => out.push_str(&escape(title)),
             "name" => out.push_str(&escape(&name)),
             "crumbs" => out.push_str(&crumbs(path)),
@@ -149,7 +148,10 @@ fn page(state: &State, status: StatusCode, path: &Path, title: &str, body: &str)
 
 async fn view(Ax(state): Ax<Arc<State>>, req: Request) -> Response {
     let raw = req.uri().path().strip_prefix("/view").unwrap_or("/");
-    let shown = PathBuf::from(decode(raw));
+    let web = decode(raw);
+    let Some(shown) = from_web(&web) else {
+        return missing(&state, Path::new(&web), "File not found");
+    };
     let path = canonical(&shown);
     if is_markdown(&path) && !path.is_dir() {
         if let Some(doc) = state.render(&path, &shown) {
@@ -168,12 +170,16 @@ async fn view(Ax(state): Ax<Arc<State>>, req: Request) -> Response {
         return raw_file(&path, req).await;
     }
     let what = if path.is_dir() { "This link points to a folder" } else { "File not found" };
+    missing(&state, &shown, what)
+}
+
+fn missing(state: &State, shown: &Path, what: &str) -> Response {
     let body = format!(
         "<div class=\"missing\"><h1>{what}</h1><p><code>{}</code></p>\
          <p><button class=\"btn\" data-back>← Go back</button></p></div>",
         escape(&shown.to_string_lossy())
     );
-    page(&state, StatusCode::NOT_FOUND, &shown, what, &body)
+    page(state, StatusCode::NOT_FOUND, shown, what, &body)
 }
 
 async fn raw_file(path: &Path, req: Request) -> Response {
@@ -217,7 +223,7 @@ async fn looks_like_text(path: &Path) -> bool {
 }
 
 async fn ls(Query(q): Query<PathQuery>) -> Response {
-    match tokio::task::spawn_blocking(move || crate::browse::list(&q.path)).await {
+    match tokio::task::spawn_blocking(move || crate::browse::list_web(&q.path)).await {
         Ok(Ok(listing)) => {
             ([(header::CACHE_CONTROL, "no-store")], axum::Json(listing)).into_response()
         }
@@ -228,7 +234,7 @@ async fn ls(Query(q): Query<PathQuery>) -> Response {
 
 #[derive(Deserialize)]
 struct PathQuery {
-    path: PathBuf,
+    path: String,
 }
 
 #[derive(Deserialize)]
@@ -249,8 +255,9 @@ async fn ws(
     if get(header::ORIGIN) != format!("http://{}", get(header::HOST)) {
         return StatusCode::FORBIDDEN.into_response();
     }
+    let Some(path) = from_web(&q.path) else { return StatusCode::NOT_FOUND.into_response() };
     let ua = get(header::USER_AGENT).to_string();
-    up.max_message_size(64 << 20).on_upgrade(move |socket| tab(state, socket, q.path, ua))
+    up.max_message_size(64 << 20).on_upgrade(move |socket| tab(state, socket, path, ua))
 }
 
 async fn tab(state: Arc<State>, mut socket: WebSocket, shown: PathBuf, user_agent: String) {

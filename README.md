@@ -12,7 +12,7 @@ Fast Markdown preview for Neovim. A small Rust server renders the page; edits sh
 
 ## Install
 
-Needs Rust and a recent Neovim (tested with 0.13 on macOS). The server is built from source with `cargo build --release` in the plugin folder.
+Needs Rust and Neovim 0.10 or newer (developed on 0.13). Runs on macOS, Linux and Windows. The server is built from source with `cargo build --release` in the plugin folder.
 
 With [lazy.nvim](https://github.com/folke/lazy.nvim):
 
@@ -34,7 +34,7 @@ require('mdv').setup({})
 vim.keymap.set('n', '<leader>mp', '<cmd>MdvPreview<CR>', { desc = 'Markdown preview' })
 ```
 
-After a rebuild, the next Neovim to connect replaces the running server.
+After a rebuild, the next Neovim to connect replaces the running server. On Windows a running program cannot be overwritten, so use `:MdvStop` before rebuilding or updating.
 
 ## Commands
 
@@ -51,7 +51,7 @@ After a rebuild, the next Neovim to connect replaces the running server.
 require('mdv').setup({
   port = 8799,           -- keep it fixed: bookmarks and theme belong to the address
   open = 'reuse',        -- 'reuse' the preview tab, or 'new' tab every time
-  browser = nil,         -- application name, e.g. 'Safari'; nil = system default
+  browser = nil,         -- e.g. 'Safari', or 'chrome' on Windows; nil = system default
   theme = 'auto',        -- 'auto' (system), 'light' or 'dark', until toggled in the page
   katex_macros = {},     -- e.g. { ['\\R'] = '\\mathbb{R}' }
   debounce_ms = 30,      -- delay before edits are sent
@@ -83,11 +83,13 @@ Printing gives the page as you see it: same theme, fonts and, on A4 or Letter, t
 ## Notes
 
 - With `open = 'reuse'`, macOS asks once for permission to control the browser. It is needed to bring the tab to the front. Firefox does not support this; only its window is raised.
+- On Windows and Linux, `open = 'reuse'` updates the existing tab but does not bring the browser to the front.
+- On Windows, files on a network path (`\\server\share`) cannot be previewed; map the folder to a drive letter. Opening such paths makes Windows log in to that server, which a hostile document could abuse.
 - The server listens on 127.0.0.1 only. Scripts inside markdown files are blocked. Linked HTML files open isolated, without their local stylesheets or images.
 
 ## Development
 
-`src/` server, `web/` page, `lua/` and `plugin/` Neovim side. `cargo test` runs everything, including tests against the real binary.
+`src/` server, `web/` page, `lua/` and `plugin/` Neovim side. `cargo test` runs everything, including tests against the real binary. `nvim --clean --headless -l tests/nvim.lua` tests the Neovim side with the release build.
 
 ## License
 

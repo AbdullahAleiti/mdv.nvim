@@ -10,8 +10,10 @@ macro_rules! log {
 mod browse;
 mod editor;
 mod highlight;
+mod ipc;
 mod links;
 mod open;
+mod paths;
 mod render;
 mod server;
 mod state;
@@ -72,22 +74,24 @@ fn main() {
 }
 
 async fn serve(args: Args) -> Result<(), String> {
-    // macOS lets us bind 127.0.0.1 over a server listening on all addresses, which would
+    // macOS and Windows let us bind 127.0.0.1 over a server listening on all addresses, which would
     // hide that server, so ask first whether anything answers.
-    if tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, args.port)).await.is_ok() {
+    // Windows retries a closed port for two seconds; a server that is there answers at once.
+    let probe = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, args.port));
+    if matches!(tokio::time::timeout(Duration::from_millis(100), probe).await, Ok(Ok(_))) {
         return Err(format!("port {} is already in use; set another `port`", args.port));
     }
     // Holding the port is also what makes this the only daemon.
     let tcp = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, args.port))
         .await
         .map_err(|e| format!("cannot listen on 127.0.0.1:{}: {e}", args.port))?;
-    let unix = editor::bind(&args.socket)
+    let editors = ipc::bind(&args.socket)
         .map_err(|e| format!("cannot create {}: {e}", args.socket.display()))?;
     std::thread::spawn(highlight::warm_up);
 
     let state = state::State::new(args.port, server::asset_version());
     let quit = Arc::new(Notify::new());
-    tokio::spawn(editor::run(state.clone(), unix, quit.clone()));
+    tokio::spawn(editor::run(state.clone(), editors, quit.clone()));
     tokio::spawn(watch::run(state.clone()));
 
     let idle_state = state.clone();
@@ -99,18 +103,16 @@ async fn serve(args: Args) -> Result<(), String> {
             }
         }
     };
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .map_err(|e| e.to_string())?;
     let http = async { axum::serve(tcp, server::router(state)).await };
     tokio::pin!(http);
     tokio::select! {
         r = &mut http => r.map_err(|e| e.to_string())?,
         _ = idle => {}
         _ = quit.notified() => {}
-        _ = term.recv() => {}
-        _ = tokio::signal::ctrl_c() => {}
+        _ = ipc::terminated() => {}
+        Ok(()) = tokio::signal::ctrl_c() => {}
     }
     // `http` still holds the port here, so this cannot be a successor's socket.
-    let _ = std::fs::remove_file(&args.socket);
+    ipc::cleanup(&args.socket);
     Ok(())
 }

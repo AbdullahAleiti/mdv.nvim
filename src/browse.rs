@@ -1,9 +1,10 @@
 //! Folder listings for the file browser: markdown files, and folders that lead to some.
 
 use crate::links::is_markdown;
+use crate::paths::from_web;
 use serde::Serialize;
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// Time all folders of one listing together may be searched for.
@@ -15,8 +16,6 @@ const SKIP: &[&str] = &["node_modules", "target", "__pycache__", "venv"];
 
 #[derive(Serialize)]
 pub struct Listing {
-    path: PathBuf,
-    parent: Option<PathBuf>,
     dirs: Vec<String>,
     files: Vec<String>,
 }
@@ -56,7 +55,28 @@ fn leads_to_markdown(dir: &Path, deadline: Instant) -> Option<bool> {
     Some(false)
 }
 
-pub fn list(dir: &Path) -> std::io::Result<Listing> {
+/// The letters of all drives, without waiting for ones that are not reachable.
+#[cfg(windows)]
+fn drives() -> Vec<String> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        safe fn GetLogicalDrives() -> u32;
+    }
+    let mask = GetLogicalDrives();
+    (0..26u8).filter(|i| mask & (1 << i) != 0).map(|i| format!("{}:", (b'A' + i) as char)).collect()
+}
+
+/// Lists a folder given the way the page writes it.
+pub fn list_web(web: &str) -> std::io::Result<Listing> {
+    #[cfg(windows)]
+    if web == "/" {
+        return Ok(Listing { dirs: drives(), files: Vec::new() });
+    }
+    let dir = from_web(web).ok_or_else(|| std::io::Error::other("Network folders cannot be listed."))?;
+    list(&dir)
+}
+
+fn list(dir: &Path) -> std::io::Result<Listing> {
     let (mut dirs, mut files) = (Vec::new(), Vec::new());
     for e in std::fs::read_dir(dir)?.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
@@ -72,17 +92,11 @@ pub fn list(dir: &Path) -> std::io::Result<Listing> {
     }
     // Searching from the home folder or above would make macOS ask for access to Photos,
     // Desktop and so on, and take long; everything is listed there.
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    if !home.is_some_and(|h| h.starts_with(dir)) {
+    if !std::env::home_dir().is_some_and(|h| h.starts_with(dir)) {
         let deadline = Instant::now() + SEARCH_TIME;
         dirs.retain(|d| !SKIP.contains(&d.as_str()) && leads_to_markdown(&dir.join(d), deadline) != Some(false));
     }
-    Ok(Listing {
-        path: dir.to_path_buf(),
-        parent: dir.parent().map(PathBuf::from),
-        dirs,
-        files,
-    })
+    Ok(Listing { dirs, files })
 }
 
 #[cfg(test)]
@@ -100,7 +114,6 @@ mod tests {
         }
         let l = list(&t).unwrap();
         assert_eq!((l.files, l.dirs), (vec!["n.md".to_string()], vec!["deep".to_string()]));
-        assert_eq!(l.parent.as_deref(), t.parent());
         // Out of time: unknown, so it would be listed.
         assert_eq!(leads_to_markdown(&t.join("empty"), Instant::now()), None);
         std::fs::remove_dir_all(&t).unwrap();
