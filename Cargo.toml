@@ -1,0 +1,31 @@
+[package]
+name = "mdv"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Fast Markdown preview for Neovim"
+
+[dependencies]
+axum = { version = "0.8.9", features = ["ws"] }
+comrak = { version = "1.4.0", default-features = false }
+futures-util = "0.3.34"
+mime_guess = "2.0.5"
+notify = "9.0.0"
+percent-encoding = "2.3.2"
+rust-embed = "8.14.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+syntect = { version = "5.3.0", default-features = false, features = ["default-fancy"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "process", "fs", "signal"] }
+tower = { version = "0.5.3", features = ["util"] }
+tower-http = { version = "0.7.1", features = ["fs"] }
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "unwind"
+
+[dev-dependencies]
+tokio-tungstenite = "0.30.0"

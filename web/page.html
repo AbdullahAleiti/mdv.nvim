@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="" data-default-theme="{{theme}}" data-macros="{{macros}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<script src="{{assets}}/boot.js"></script>
+<link rel="icon" href="{{assets}}/icon.svg">
+<link rel="stylesheet" href="{{assets}}/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="{{assets}}/style.css">
+<script defer src="{{assets}}/vendor/katex/katex.min.js"></script>
+<script defer src="{{assets}}/app.js"></script>
+</head>
+<body data-path="{{path}}">
+<aside id="panel" aria-label="Bookmarks">
+  <header><h2>Bookmarks</h2><button class="btn small" id="panel-close" title="Close (B)" aria-label="Close bookmarks">✕</button></header>
+  <div id="marks"></div>
+</aside>
+<nav id="files" aria-label="Files" hidden>
+  <header><b></b><button class="btn small" id="files-close" title="Close (Esc)" aria-label="Close files">✕</button></header>
+  <div class="list"></div>
+</nav>
+<main id="main">
+  <div id="column">
+    <div id="bar">
+      <button class="btn" id="panel-toggle" title="Bookmarks (B)" aria-label="Bookmarks">★ <span id="count">0</span></button>
+      <button class="btn" data-back title="Back" aria-label="Back">←</button>
+      <div class="meta" title="{{path}}"><span class="dir">{{crumbs}}</span><b>{{name}}</b><button id="copy" title="Copy full path" aria-label="Copy full path"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path class="idle" d="M5.5 5.500h8v8h-8zM10.500 5.500v-3h-8v8h3"/><path class="done" d="M3 8.500l3.500 3.500L13 4.500"/></svg></button></div>
+      <span id="live" title="Connecting…"></span>
+      <button class="btn" id="theme"></button>
+    </div>
+    <script src="{{assets}}/files.js"></script>
+    <article id="doc">
+{{body}}
+    </article>
+  </div>
+</main>
+</body>
+</html>
