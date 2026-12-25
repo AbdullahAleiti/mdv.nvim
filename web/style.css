@@ -81,6 +81,25 @@ kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 
 #live { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin: 0 6px; flex-shrink: 0; }
 #live.on { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
 
+/* For documents with wide tables; paper keeps its own width */
+@media screen { .full #column { max-width: none; } }
+
+/* Settings menu */
+#settings { display: flex; padding: 6px 9px; }
+#settings svg { width: 17px; height: 17px; }
+#settings[aria-expanded="true"] { border-color: var(--accent); }
+#menu { position: absolute; right: 0; top: calc(100% - 4px); width: 220px; padding: 6px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 28px rgb(0 0 0 / .16); }
+#menu[hidden] { display: none; }
+#menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 8px; border: 0; border-radius: 6px; background: none; font-size: 13.5px; text-align: left; }
+#menu button:hover { background: var(--panel-2); }
+#menu button:focus-visible { outline-offset: -2px; }
+#menu span { flex: 1; }
+#menu kbd { color: var(--muted); }
+#menu i { width: 30px; height: 18px; border-radius: 9px; background: var(--muted); position: relative; flex-shrink: 0; }
+#menu i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; }
+#menu [aria-checked="true"] i { background: var(--ok); }
+#menu [aria-checked="true"] i::after { left: 14px; }
+
 /* Blocks and their bookmark buttons */
 .b, #doc li { position: relative; }
 .b { scroll-margin-top: 64px; }

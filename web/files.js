@@ -3,6 +3,11 @@
 {
   let saved = null;
   try { saved = JSON.parse(sessionStorage.getItem("mdv.files")); } catch {}
+  // In full width there is no room beside the text, and the browser would cover it.
+  if (document.documentElement.classList.contains("full")) {
+    saved = null;
+    try { sessionStorage.removeItem("mdv.files"); } catch {}
+  }
   if (saved) {
     const files = document.getElementById("files"), list = files.querySelector(".list");
     list.innerHTML = saved.html;

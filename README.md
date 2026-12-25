@@ -4,7 +4,7 @@ Fast Markdown preview for Neovim. A small Rust server renders the page; edits sh
 
 - Opens in a few milliseconds once the server is running (it starts when you open a markdown file)
 - Reuses the preview tab or opens a new one
-- Light and dark theme
+- Light and dark theme; full width for documents with wide tables
 - LaTeX math, highlighted code, tables, task lists, footnotes, alerts; works offline
 - Bookmarks on any block, kept in the browser
 - File browser for the markdown around the current file
@@ -69,6 +69,9 @@ require('mdv').setup({
 | `B` | Show or hide bookmarks |
 | `f` | Show or hide the file browser (arrow keys move, `←` goes up) |
 | `t` | Switch theme |
+| `w` | Full width on or off |
+
+The theme and full width are also in the settings menu (the gear, top right). Full width uses the whole window, for documents with wide tables; it is remembered for each file.
 
 Click a folder in the path at the top to browse it. Folders without markdown in them are left out; where finding that out would take too long, and in the home folder and above, all are listed. Hidden folders are never listed.
 

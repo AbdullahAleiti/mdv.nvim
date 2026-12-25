@@ -27,7 +27,11 @@
       <button class="btn" data-back title="Back" aria-label="Back">←</button>
       <div class="meta" title="{{native}}"><span class="dir">{{crumbs}}</span><b>{{name}}</b><button id="copy" title="Copy full path" aria-label="Copy full path"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path class="idle" d="M5.5 5.500h8v8h-8zM10.500 5.500v-3h-8v8h3"/><path class="done" d="M3 8.500l3.500 3.500L13 4.500"/></svg></button></div>
       <span id="live" title="Connecting…"></span>
-      <button class="btn" id="theme"></button>
+      <button class="btn" id="settings" title="Settings" aria-label="Settings" aria-haspopup="menu" aria-expanded="false" aria-controls="menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.8 1.17V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 7.2 19.700l-.06.06a2 2 0 1 1-2.83-2.830l.06-.06A1.650 1.650 0 0 0 3.200 14H3a2 2 0 1 1 0-4h.09A1.650 1.650 0 0 0 4.300 7.200l-.06-.06a2 2 0 1 1 2.830-2.830l.06.06A1.650 1.650 0 0 0 10 3.200V3a2 2 0 1 1 4 0v.09a1.650 1.650 0 0 0 2.800 1.210l.06-.06a2 2 0 1 1 2.830 2.830l-.06.06A1.650 1.650 0 0 0 20.800 10H21a2 2 0 1 1 0 4h-.09a1.650 1.650 0 0 0-1.510 1z"/></svg></button>
+      <div id="menu" role="menu" aria-label="Settings" hidden>
+        <button role="menuitemcheckbox" id="theme" tabindex="-1"><span>Dark theme</span><kbd>t</kbd><i></i></button>
+        <button role="menuitemcheckbox" id="full" tabindex="-1"><span>Full width</span><kbd>w</kbd><i></i></button>
+      </div>
     </div>
     <script src="{{assets}}/files.js"></script>
     <article id="doc">

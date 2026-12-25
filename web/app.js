@@ -533,6 +533,9 @@ addEventListener("resize", () => { fitPath(); if (!files.hidden) placeFiles(); }
 // Formulas and tables wider than the column scroll on screen; on paper they shrink to fit.
 addEventListener("beforeprint", () => {
   drawMath(doc);  // a long document may still have some waiting
+  // Paper always uses the normal column, so measure with that.
+  const full = root.classList.contains("full"), pos = position();
+  root.classList.remove("full");
   const cs = getComputedStyle($("#column"));
   const width = parseFloat(cs.maxWidth) - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
   for (const el of doc.querySelectorAll(".katex-display, table")) {
@@ -544,6 +547,7 @@ addEventListener("beforeprint", () => {
     if (fit < 1) el.style.setProperty("--fit", (fit * 0.99).toFixed(3));
     else el.style.removeProperty("--fit");
   }
+  if (full) { root.classList.add("full"); moveTo(pos); }
 });
 
 // ---------- Copy path ----------
@@ -558,30 +562,68 @@ $("#copy").onclick = async () => {
   copied = setTimeout(() => { b.classList.remove("ok"); b.title = "Copy full path"; }, 1500);
 };
 
-// ---------- Theme ----------
-function drawTheme() {
-  const dark = root.dataset.theme === "dark", name = dark ? "Switch to light theme" : "Switch to dark theme";
-  $("#theme").textContent = dark ? "☀\uFE0E" : "☾\uFE0E";
-  $("#theme").title = name + " (t)"; $("#theme").setAttribute("aria-label", name);
+// ---------- Settings ----------
+function drawSettings() {
+  $("#theme").setAttribute("aria-checked", root.dataset.theme === "dark");
+  $("#full").setAttribute("aria-checked", root.classList.contains("full"));
 }
 function toggleTheme() {
   root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
   store.set("theme", root.dataset.theme);
-  drawTheme();
+  drawSettings();
+}
+// Remembered per file: a list of the paths shown in full width. boot.js reads it too.
+const loadFull = () => { try { return JSON.parse(store.get("full")) ?? []; } catch { return []; } };
+function setFull(on) {
+  if (on === root.classList.contains("full")) return;
+  const pos = position();
+  root.classList.toggle("full", on);
+  fitPath();
+  if (!files.hidden) placeFiles();
+  restore(pos);
+  drawSettings();
+}
+function toggleFull() {
+  const on = !root.classList.contains("full"), path = PATH.normalize();
+  const others = loadFull().filter(p => p !== path);
+  store.set("full", JSON.stringify(on ? [...others, path] : others));
+  setFull(on);
 }
 $("#theme").onclick = toggleTheme;
+$("#full").onclick = toggleFull;
+
+const menu = $("#menu"), menuButton = $("#settings");
+function openMenu(open, focus = false) {
+  if (!open && menu.contains(document.activeElement)) menuButton.focus({ focusVisible: focus });
+  menu.hidden = !open;
+  menuButton.setAttribute("aria-expanded", open);
+  if (open && focus) menu.querySelector("button").focus();
+}
+// detail is 0 when the button was pressed with the keyboard.
+menuButton.onclick = e => openMenu(menu.hidden, e.detail === 0);
+document.addEventListener("click", e => {
+  if (!menu.hidden && !menu.contains(e.target) && !menuButton.contains(e.target)) openMenu(false);
+});
+menu.addEventListener("keydown", e => {
+  const items = [...menu.querySelectorAll("button")], i = items.indexOf(document.activeElement);
+  const to = { ArrowDown: i + 1, ArrowUp: i - 1 + items.length, Home: 0, End: items.length - 1 }[e.key];
+  if (to !== undefined) { e.preventDefault(); items[to % items.length].focus(); }
+  else if (e.key === "Tab") openMenu(false);
+});
 
 addEventListener("storage", e => {
   if (e.key === "mdv.bookmarks") { marks = loadMarks(); placeMarks(); }
-  if (e.key === "mdv.theme" && e.newValue) { root.dataset.theme = e.newValue; drawTheme(); }
+  if (e.key === "mdv.theme" && e.newValue) { root.dataset.theme = e.newValue; drawSettings(); }
+  if (e.key === "mdv.full") setFull(loadFull().includes(PATH.normalize()));
 });
 addEventListener("keydown", e => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.("input, textarea, select")) return;
   if (e.key === "b") { const el = hover ?? topTarget(); if (el) toggleMark(el); }
   else if (e.key === "B") togglePanel();
   else if (e.key === "t") toggleTheme();
+  else if (e.key === "w") toggleFull();
   else if (e.key === "f") { if (files.hidden) browse(PARENT, { focus: true }); else closeFiles(); }
-  else if (e.key === "Escape") closeFiles();
+  else if (e.key === "Escape") { if (menu.hidden) closeFiles(); else openMenu(false, true); }
 });
 
 // ---------- Live connection ----------
@@ -623,7 +665,7 @@ addEventListener("pagehide", () => { const s = ws; ws = null; clearTimeout(timer
 addEventListener("pageshow", e => { if (e.persisted) { marks = loadMarks(); placeMarks(); connect(); } });
 
 // ---------- Start ----------
-drawTheme();
+drawSettings();
 fitPath();
 try {
   const saved = JSON.parse(sessionStorage.getItem("mdv.files"));
